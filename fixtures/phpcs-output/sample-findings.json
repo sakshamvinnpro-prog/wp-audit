@@ -1,0 +1,75 @@
+{
+  "totals": {
+    "errors": 4,
+    "warnings": 2,
+    "fixable": 0
+  },
+  "files": {
+    "/scan/admin-actions.php": {
+      "errors": 2,
+      "warnings": 1,
+      "messages": [
+        {
+          "message": "Processing form data without nonce verification.",
+          "source": "WordPress.Security.NonceVerification.Missing",
+          "severity": 5,
+          "fixable": false,
+          "type": "ERROR",
+          "line": 12,
+          "column": 21
+        },
+        {
+          "message": "Detected usage of a non-sanitized input variable: $_POST['note']",
+          "source": "WordPress.Security.ValidatedSanitizedInput.InputNotSanitized",
+          "severity": 5,
+          "fixable": false,
+          "type": "ERROR",
+          "line": 12,
+          "column": 21
+        },
+        {
+          "message": "Processing form data without nonce verification.",
+          "source": "WordPress.Security.NonceVerification.Recommended",
+          "severity": 5,
+          "fixable": false,
+          "type": "WARNING",
+          "line": 24,
+          "column": 15
+        }
+      ]
+    },
+    "/scan/render-and-db.php": {
+      "errors": 2,
+      "warnings": 1,
+      "messages": [
+        {
+          "message": "All output should be run through an escaping function (see the Security sections in the WordPress Developer Handbooks), found '$note'.",
+          "source": "WordPress.Security.EscapeOutput.OutputNotEscaped",
+          "severity": 5,
+          "fixable": false,
+          "type": "ERROR",
+          "line": 8,
+          "column": 10
+        },
+        {
+          "message": "Use placeholders and $wpdb->prepare(); found $sql",
+          "source": "WordPress.DB.PreparedSQL.NotPrepared",
+          "severity": 5,
+          "fixable": false,
+          "type": "ERROR",
+          "line": 19,
+          "column": 22
+        },
+        {
+          "message": "Tabs must be used to indent lines; spaces are not allowed",
+          "source": "Generic.WhiteSpace.DisallowSpaceIndent.SpacesUsed",
+          "severity": 5,
+          "fixable": true,
+          "type": "WARNING",
+          "line": 3,
+          "column": 1
+        }
+      ]
+    }
+  }
+}
