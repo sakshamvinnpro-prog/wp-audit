@@ -1,0 +1,9 @@
+node_modules/
+.next/
+dist/
+build/
+out/
+coverage/
+package-lock.json
+next-env.d.ts
+PROJECT_RULES.md
