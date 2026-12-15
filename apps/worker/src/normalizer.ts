@@ -46,44 +46,107 @@ interface Classification {
   confidence: Confidence;
 }
 
-const EXACT_SNIFF_CLASSIFICATIONS: Record<string, Classification> = {
-  "WordPress.DB.PreparedSQL.NotPrepared": { severity: "critical", confidence: "high" },
-  "WordPress.DB.PreparedSQL.InterpolatedNotPrepared": {
+interface RuleClassificationEntry {
+  pattern: string;
+  match: "exact" | "prefix";
+  severity: Severity;
+  confidence: Confidence;
+}
+
+const DEFAULT_CLASSIFICATION: Classification = {
+  severity: "info",
+  confidence: "low",
+};
+
+/**
+ * Single explicit mapping from WPCS rule IDs (`source`) to WP Audit severity
+ * and confidence. Specific rules must precede broader prefixes.
+ * PHPCS's own `severity` field (always 5) and `type` are intentionally ignored.
+ */
+export const RULE_CLASSIFICATION_TABLE: ReadonlyArray<RuleClassificationEntry> = [
+  {
+    pattern: "WordPress.DB.PreparedSQL.NotPrepared",
+    match: "exact",
     severity: "critical",
     confidence: "high",
   },
-  "WordPress.Security.EscapeOutput.OutputNotEscaped": { severity: "high", confidence: "high" },
-  "WordPress.Security.EscapeOutput.UnsafePrintingFunction": {
+  {
+    pattern: "WordPress.DB.PreparedSQL.InterpolatedNotPrepared",
+    match: "exact",
+    severity: "critical",
+    confidence: "high",
+  },
+  {
+    pattern: "WordPress.DB.PreparedSQL",
+    match: "prefix",
+    severity: "critical",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.DB.PreparedSQLPlaceholders",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.EscapeOutput.OutputNotEscaped",
+    match: "exact",
     severity: "high",
     confidence: "high",
   },
-  "WordPress.Security.NonceVerification.Missing": { severity: "high", confidence: "high" },
-  "WordPress.Security.NonceVerification.Recommended": { severity: "medium", confidence: "medium" },
-  "WordPress.Security.ValidatedSanitizedInput.InputNotSanitized": {
+  {
+    pattern: "WordPress.Security.EscapeOutput.UnsafePrintingFunction",
+    match: "exact",
+    severity: "high",
+    confidence: "high",
+  },
+  {
+    pattern: "WordPress.Security.EscapeOutput",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification.Missing",
+    match: "exact",
+    severity: "high",
+    confidence: "high",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification.Recommended",
+    match: "exact",
+    severity: "medium",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.ValidatedSanitizedInput.InputNotSanitized",
+    match: "exact",
     severity: "medium",
     confidence: "high",
   },
-};
-
-const PREFIX_SNIFF_CLASSIFICATIONS: ReadonlyArray<{
-  prefix: string;
-  classification: Classification;
-}> = [
   {
-    prefix: "WordPress.DB.PreparedSQL",
-    classification: { severity: "critical", confidence: "medium" },
+    pattern: "WordPress.Security.ValidatedSanitizedInput.MissingUnslash",
+    match: "exact",
+    severity: "low",
+    confidence: "high",
   },
   {
-    prefix: "WordPress.Security.EscapeOutput",
-    classification: { severity: "high", confidence: "medium" },
+    pattern: "WordPress.Security.ValidatedSanitizedInput",
+    match: "prefix",
+    severity: "medium",
+    confidence: "medium",
   },
   {
-    prefix: "WordPress.Security.NonceVerification",
-    classification: { severity: "high", confidence: "medium" },
-  },
-  {
-    prefix: "WordPress.Security.ValidatedSanitizedInput",
-    classification: { severity: "medium", confidence: "medium" },
+    pattern: "WordPress.DB.DirectDatabaseQuery",
+    match: "prefix",
+    severity: "info",
+    confidence: "medium",
   },
 ];
 
@@ -105,23 +168,23 @@ function isValidPhpcsMessage(value: unknown): value is PhpcsMessage {
 }
 
 /**
- * Classifies a WordPress/PHPCS sniff rule ID into a normalized severity and confidence.
+ * Classifies a WordPress/PHPCS sniff rule ID (`source`) into a normalized severity
+ * and confidence. PHPCS's own numeric `severity` field is intentionally ignored.
  */
-export function classifyPhpcsSniff(ruleId: string, messageType = "ERROR"): Classification {
-  const exact = EXACT_SNIFF_CLASSIFICATIONS[ruleId];
-  if (exact) {
-    return exact;
-  }
-
-  for (const entry of PREFIX_SNIFF_CLASSIFICATIONS) {
-    if (ruleId === entry.prefix || ruleId.startsWith(`${entry.prefix}.`)) {
-      return entry.classification;
+export function classifyPhpcsSniff(ruleId: string): Classification {
+  for (const entry of RULE_CLASSIFICATION_TABLE) {
+    if (entry.match === "exact" && ruleId === entry.pattern) {
+      return { severity: entry.severity, confidence: entry.confidence };
+    }
+    if (
+      entry.match === "prefix" &&
+      (ruleId === entry.pattern || ruleId.startsWith(`${entry.pattern}.`))
+    ) {
+      return { severity: entry.severity, confidence: entry.confidence };
     }
   }
 
-  return messageType.toUpperCase() === "ERROR"
-    ? { severity: "low", confidence: "low" }
-    : { severity: "info", confidence: "low" };
+  return DEFAULT_CLASSIFICATION;
 }
 
 /**
@@ -200,7 +263,7 @@ export function normalizePhpcsReport(
   for (const [rawFile, fileReport] of Object.entries(report.files)) {
     const file = normalizeFilePath(rawFile);
     for (const msg of fileReport.messages) {
-      const { severity, confidence } = classifyPhpcsSniff(msg.source, msg.type);
+      const { severity, confidence } = classifyPhpcsSniff(msg.source);
       findings.push({
         ruleId: msg.source,
         file,

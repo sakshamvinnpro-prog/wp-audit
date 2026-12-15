@@ -32,3 +32,29 @@ This document records key architectural and tooling decisions for **WP Audit**.
   - **Web:** Next.js (App Router) + Tailwind CSS.
   - **Database (upcoming):** PostgreSQL + Drizzle ORM.
   - **Infra & CI (upcoming):** Docker Compose for local development and GitHub Actions for automated checks.
+
+## ADR-004: Rule-ID-Based Severity and Confidence Classification
+
+- **Status:** Accepted
+- **Context:** Real `phpcs --report=json` output assigns `"severity": 5` to virtually every WordPress Coding Standards message regardless of security impact (for example, missing SQL preparation, unescaped output, and missing docblock `@param` tags all report `severity: 5`). Using `phpcs`'s numeric `severity` or `ERROR`/`WARNING` type directly would misrank critical vulnerabilities alongside formatting noise.
+- **Decision:** Ignore `phpcs`'s `severity` and `type` fields in the normalizer and classify findings strictly from `source` (`ruleId`) using one explicit lookup table (`RULE_CLASSIFICATION_TABLE` in `apps/worker/src/normalizer.ts`), defaulting unknown rules to `info` / `low`:
+
+  | Rule ID / Prefix                                                             | Match    | Severity   | Confidence | Reasoning                                                                          |
+  | ---------------------------------------------------------------------------- | -------- | ---------- | ---------- | ---------------------------------------------------------------------------------- |
+  | `WordPress.DB.PreparedSQL.NotPrepared`, `InterpolatedNotPrepared`            | exact    | `critical` | `high`     | Direct SQL injection vector (`$wpdb` query without `prepare()`).                   |
+  | `WordPress.DB.PreparedSQL`                                                   | prefix   | `critical` | `medium`   | Other unprepared SQL sniffs carry high impact with moderate pattern certainty.     |
+  | `WordPress.DB.PreparedSQLPlaceholders`                                       | prefix   | `high`     | `medium`   | Mismatched or unsafe `$wpdb->prepare()` placeholders can break query safety.       |
+  | `WordPress.Security.EscapeOutput.OutputNotEscaped`, `UnsafePrintingFunction` | exact    | `high`     | `high`     | Direct reflected/stored XSS sink when echoing unescaped variables.                 |
+  | `WordPress.Security.EscapeOutput`                                            | prefix   | `high`     | `medium`   | Other output-escaping sniffs likely indicate XSS exposure.                         |
+  | `WordPress.Security.NonceVerification.Missing`                               | exact    | `high`     | `high`     | Form/state-changing input (`$_POST`) processed without CSRF protection.            |
+  | `WordPress.Security.NonceVerification.Recommended`                           | exact    | `medium`   | `medium`   | Read-only superglobal (`$_GET`) may be intentional (e.g., search/pagination).      |
+  | `WordPress.Security.NonceVerification`                                       | prefix   | `high`     | `medium`   | Other nonce sniffs indicate probable CSRF gaps.                                    |
+  | `WordPress.Security.ValidatedSanitizedInput.InputNotSanitized`               | exact    | `medium`   | `high`     | Input used without sanitization; exact exploitability depends on sink.             |
+  | `WordPress.Security.ValidatedSanitizedInput.MissingUnslash`                  | exact    | `low`      | `high`     | Data corruption/bypass edge case when `wp_unslash()` is omitted before sanitizing. |
+  | `WordPress.Security.ValidatedSanitizedInput`                                 | prefix   | `medium`   | `medium`   | General input validation/sanitization hygiene gap.                                 |
+  | `WordPress.DB.DirectDatabaseQuery`                                           | prefix   | `info`     | `medium`   | Informational signal (direct DB / uncached query), not a vulnerability by itself.  |
+  | Any unknown rule                                                             | fallback | `info`     | `low`      | Conservative default prevents unmapped rules from inflating high-severity counts.  |
+
+- **Consequences:**
+  - Findings are ranked by real security risk rather than PHPCS style defaults.
+  - All severity/confidence tuning lives in one auditable table.

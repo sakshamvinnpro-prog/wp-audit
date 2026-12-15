@@ -1,6 +1,7 @@
 import { pathToFileURL } from "node:url";
 
 export {
+  RULE_CLASSIFICATION_TABLE,
   classifyPhpcsSniff,
   extractSnippet,
   normalizeFilePath,
