@@ -27,6 +27,12 @@ RUN COMPOSER_ALLOW_SUPERUSER=1 composer init --no-interaction --name="wp-audit/p
 
 ENV PATH="/opt/phpcs/vendor/bin:${PATH}"
 
+COPY phpcs.xml /opt/phpcs/phpcs.xml
+RUN tr -d '\r' < /opt/phpcs/phpcs.xml > /tmp/phpcs.xml \
+  && mv /tmp/phpcs.xml /opt/phpcs/phpcs.xml \
+  && chmod 0644 /opt/phpcs/phpcs.xml \
+  && phpcs -e --standard=/opt/phpcs/phpcs.xml >/dev/null
+
 COPY scan.sh /usr/local/bin/scan.sh
 RUN tr -d '\r' < /usr/local/bin/scan.sh > /tmp/scan.sh \
   && mv /tmp/scan.sh /usr/local/bin/scan.sh \

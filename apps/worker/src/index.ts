@@ -2,8 +2,10 @@ import { pathToFileURL } from "node:url";
 
 export {
   RULE_CLASSIFICATION_TABLE,
+  SECURITY_RULE_PREFIXES,
   classifyPhpcsSniff,
   extractSnippet,
+  isAllowedSecurityRule,
   normalizeFilePath,
   normalizePhpcsReport,
   parsePhpcsJson,

@@ -59,6 +59,17 @@ const DEFAULT_CLASSIFICATION: Classification = {
 };
 
 /**
+ * Only rules matching these WPCS prefixes are reported as security/audit findings.
+ * Non-security style sniffs (e.g. `Squiz.*`, `Generic.*`) are dropped.
+ */
+export const SECURITY_RULE_PREFIXES: ReadonlyArray<string> = [
+  "WordPress.Security.",
+  "WordPress.DB.PreparedSQL.",
+  "WordPress.DB.PreparedSQLPlaceholders.",
+  "WordPress.DB.DirectDatabaseQuery.",
+];
+
+/**
  * Single explicit mapping from WPCS rule IDs (`source`) to WP Audit severity
  * and confidence. Specific rules must precede broader prefixes.
  * PHPCS's own `severity` field (always 5) and `type` are intentionally ignored.
@@ -168,6 +179,13 @@ function isValidPhpcsMessage(value: unknown): value is PhpcsMessage {
 }
 
 /**
+ * Returns true when a phpcs rule ID matches the WP Audit security allowlist.
+ */
+export function isAllowedSecurityRule(ruleId: string): boolean {
+  return SECURITY_RULE_PREFIXES.some((prefix) => ruleId.startsWith(prefix));
+}
+
+/**
  * Classifies a WordPress/PHPCS sniff rule ID (`source`) into a normalized severity
  * and confidence. PHPCS's own numeric `severity` field is intentionally ignored.
  */
@@ -263,6 +281,9 @@ export function normalizePhpcsReport(
   for (const [rawFile, fileReport] of Object.entries(report.files)) {
     const file = normalizeFilePath(rawFile);
     for (const msg of fileReport.messages) {
+      if (!isAllowedSecurityRule(msg.source)) {
+        continue;
+      }
       const { severity, confidence } = classifyPhpcsSniff(msg.source);
       findings.push({
         ruleId: msg.source,

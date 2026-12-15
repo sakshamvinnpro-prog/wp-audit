@@ -2,6 +2,7 @@
 set -eu
 
 TARGET="${1:-/scan}"
+STANDARD="${WP_AUDIT_PHPCS_STANDARD:-/opt/phpcs/phpcs.xml}"
 
 if [ ! -e "$TARGET" ]; then
   echo "Target path does not exist: $TARGET" >&2
@@ -9,7 +10,7 @@ if [ ! -e "$TARGET" ]; then
 fi
 
 set +e
-phpcs --standard=WordPress --extensions=php --report=json -- "$TARGET"
+phpcs --standard="$STANDARD" --extensions=php --report=json -- "$TARGET"
 STATUS=$?
 set -e
 
