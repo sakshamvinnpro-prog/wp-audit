@@ -1,3 +1,3 @@
-# Hand-Written PHP_CodeSniffer Fixtures
+# Real CI PHP_CodeSniffer Fixtures
 
-> **Note:** The JSON files in this directory are **hand-written** realistic approximations of `phpcs --standard=WordPress --report=json` output for local unit testing without PHP/Docker. They were **not** captured from a live `phpcs` run.
+These JSON files (`vulnerable-plugin.json` and `clean-plugin.json`) are **real `phpcs` outputs** captured from the GitHub Actions `phpcs-fixture-reports` artifact produced by the `apps/worker` Docker container against `fixtures/vulnerable-plugin` and `fixtures/clean-plugin`.
