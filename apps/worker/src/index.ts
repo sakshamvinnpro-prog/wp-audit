@@ -1,5 +1,19 @@
 import { pathToFileURL } from "node:url";
 
+export {
+  classifyPhpcsSniff,
+  extractSnippet,
+  normalizePhpcsReport,
+  parsePhpcsJson,
+  type Confidence,
+  type NormalizeOptions,
+  type NormalizedFinding,
+  type PhpcsFileReport,
+  type PhpcsMessage,
+  type PhpcsReport,
+  type Severity,
+} from "./normalizer.js";
+
 /**
  * Entry point for the WP Audit static analysis worker.
  * Untrusted WordPress plugin files are analyzed statically and never executed.

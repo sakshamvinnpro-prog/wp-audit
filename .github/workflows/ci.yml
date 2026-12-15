@@ -1,0 +1,167 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+# Default to no permissions at workflow level; each job grants only what it needs.
+permissions: {}
+
+jobs:
+  checks:
+    name: Checks (Lint, Typecheck, Test)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Check out the repository source code at the commit being tested.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      # Install Node.js 26 LTS and enable npm cache keyed to package-lock.json.
+      - name: Setup Node.js
+        uses: actions/setup-node@v7.1.0
+        with:
+          node-version: "26"
+          cache: "npm"
+
+      # Install exact locked workspace dependencies cleanly from package-lock.json.
+      - name: Install dependencies
+        run: npm ci
+
+      # Run ESLint across all workspaces and root configuration files.
+      - name: Run lint
+        run: npm run lint
+
+      # Run TypeScript type-checking across apps/web and apps/worker.
+      - name: Run typecheck
+        run: npm run typecheck
+
+      # Run Vitest unit tests for scanner normalization logic.
+      - name: Run tests
+        run: npm test
+
+  docker:
+    name: Worker Docker Build & Fixture Scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Check out the repository containing apps/worker and fixtures/.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      # Boot a Docker Buildx builder so BuildKit layer caching works in CI.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.1.0
+
+      # Build the worker image with GitHub Actions cache and load it into the local Docker daemon.
+      - name: Build worker Docker image
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ./apps/worker
+          file: ./apps/worker/Dockerfile
+          load: true
+          tags: wp-audit-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Run the containerized scanner read-only against the vulnerable plugin fixture.
+      - name: Scan vulnerable plugin fixture
+        run: |
+          mkdir -p artifacts
+          docker run --rm \
+            -v "${{ github.workspace }}/fixtures/vulnerable-plugin:/scan:ro" \
+            wp-audit-worker:ci /scan > artifacts/vulnerable-plugin.json
+
+      # Run the containerized scanner read-only against the clean plugin fixture.
+      - name: Scan clean plugin fixture
+        run: |
+          mkdir -p artifacts
+          docker run --rm \
+            -v "${{ github.workspace }}/fixtures/clean-plugin:/scan:ro" \
+            wp-audit-worker:ci /scan > artifacts/clean-plugin.json
+
+      # Verify vulnerable-plugin reports findings (> 0) and clean-plugin reports none (0).
+      - name: Assert fixture scan expectations
+        run: |
+          node -e '
+            const fs = require("node:fs");
+            const readTotals = (path) => {
+              const report = JSON.parse(fs.readFileSync(path, "utf8"));
+              if (!report.totals || typeof report.totals.errors !== "number" || typeof report.totals.warnings !== "number") {
+                throw new Error(`Invalid phpcs JSON totals in ${path}`);
+              }
+              return report.totals.errors + report.totals.warnings;
+            };
+            const vulnCount = readTotals("artifacts/vulnerable-plugin.json");
+            const cleanCount = readTotals("artifacts/clean-plugin.json");
+            console.log(`vulnerable-plugin findings: ${vulnCount}`);
+            console.log(`clean-plugin findings: ${cleanCount}`);
+            if (vulnCount <= 0) {
+              throw new Error("Expected vulnerable-plugin to produce at least 1 finding.");
+            }
+            if (cleanCount !== 0) {
+              throw new Error(`Expected clean-plugin to produce 0 findings, got ${cleanCount}.`);
+            }
+          '
+
+      # Upload both raw phpcs JSON outputs as workflow artifacts even if assertions fail.
+      - name: Upload raw phpcs scan artifacts
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: phpcs-fixture-reports
+          path: artifacts/*.json
+          if-no-files-found: error
+
+  publish:
+    name: Publish Worker Image to GHCR
+    needs:
+      - checks
+      - docker
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      # Check out apps/worker so Buildx can build/push using cached layers.
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      # Boot Docker Buildx for OCI image build and registry push.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4.1.0
+
+      # Authenticate to GitHub Container Registry using the automatic GITHUB_TOKEN.
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Derive lowercase GHCR namespace and short commit SHA for OCI-compliant image tags.
+      - name: Compute image metadata
+        id: image
+        run: |
+          echo "owner=$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+          echo "short_sha=$(printf '%s' '${{ github.sha }}' | cut -c1-7)" >> "$GITHUB_OUTPUT"
+
+      # Build (reusing cached layers) and push the worker image to GHCR.
+      - name: Build and push worker image to GHCR
+        uses: docker/build-push-action@v7.4.0
+        with:
+          context: ./apps/worker
+          file: ./apps/worker/Dockerfile
+          push: true
+          tags: |
+            ghcr.io/${{ steps.image.outputs.owner }}/wp-audit-worker:sha-${{ steps.image.outputs.short_sha }}
+            ghcr.io/${{ steps.image.outputs.owner }}/wp-audit-worker:latest
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
