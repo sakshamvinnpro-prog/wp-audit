@@ -125,6 +125,13 @@ export function classifyPhpcsSniff(ruleId: string, messageType = "ERROR"): Class
 }
 
 /**
+ * Strips the container mount prefix (`/scan/`) from reported phpcs file paths.
+ */
+export function normalizeFilePath(filePath: string): string {
+  return filePath.replace(/^\/scan\//, "");
+}
+
+/**
  * Extracts a single trimmed source line for a finding when source text is available.
  */
 export function extractSnippet(
@@ -132,7 +139,8 @@ export function extractSnippet(
   line: number,
   fileSources?: Record<string, string>,
 ): string {
-  const source = fileSources?.[file];
+  const normalizedFile = normalizeFilePath(file);
+  const source = fileSources?.[normalizedFile] ?? fileSources?.[file];
   if (!source || line < 1) {
     return "";
   }
@@ -189,7 +197,8 @@ export function normalizePhpcsReport(
   const report = typeof input === "string" ? parsePhpcsJson(input) : input;
   const findings: NormalizedFinding[] = [];
 
-  for (const [file, fileReport] of Object.entries(report.files)) {
+  for (const [rawFile, fileReport] of Object.entries(report.files)) {
+    const file = normalizeFilePath(rawFile);
     for (const msg of fileReport.messages) {
       const { severity, confidence } = classifyPhpcsSniff(msg.source, msg.type);
       findings.push({
@@ -199,7 +208,7 @@ export function normalizePhpcsReport(
         severity,
         confidence,
         message: msg.message,
-        snippet: extractSnippet(file, msg.line, options.fileSources),
+        snippet: extractSnippet(rawFile, msg.line, options.fileSources),
       });
     }
   }

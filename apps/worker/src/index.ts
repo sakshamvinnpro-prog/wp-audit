@@ -3,6 +3,7 @@ import { pathToFileURL } from "node:url";
 export {
   classifyPhpcsSniff,
   extractSnippet,
+  normalizeFilePath,
   normalizePhpcsReport,
   parsePhpcsJson,
   type Confidence,
