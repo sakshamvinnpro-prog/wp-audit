@@ -2,7 +2,7 @@ export type Severity = "critical" | "high" | "medium" | "low" | "info";
 export type Confidence = "high" | "medium" | "low";
 
 export interface NormalizedFinding {
-  ruleId: string;
+  ruleIds: string[];
   file: string;
   line: number;
   severity: Severity;
@@ -33,7 +33,7 @@ export interface PhpcsReport {
     warnings: number;
     fixable?: number;
   };
-  files: Record<string, PhpcsFileReport>;
+  files: Record<string, PhpcsFileReport> | never[];
 }
 
 export interface NormalizeOptions {
@@ -161,6 +161,20 @@ export const RULE_CLASSIFICATION_TABLE: ReadonlyArray<RuleClassificationEntry> =
   },
 ];
 
+const SEVERITY_RANK: Record<Severity, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  info: 0,
+};
+
+const CONFIDENCE_RANK: Record<Confidence, number> = {
+  high: 2,
+  medium: 1,
+  low: 0,
+};
+
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -245,7 +259,24 @@ export function parsePhpcsJson(rawJson: string): PhpcsReport {
     throw new Error(`Malformed phpcs JSON output: ${detail}`);
   }
 
-  if (!isPlainRecord(parsed) || !isPlainRecord(parsed.files)) {
+  if (!isPlainRecord(parsed)) {
+    throw new Error("Invalid phpcs JSON report structure: expected a top-level JSON object.");
+  }
+
+  // phpcs emits `"files": []` instead of `{}` when no files/issues were recorded.
+  if (Array.isArray(parsed.files)) {
+    if (parsed.files.length === 0) {
+      return {
+        ...(parsed as Omit<PhpcsReport, "files">),
+        files: {},
+      };
+    }
+    throw new Error(
+      "Invalid phpcs JSON report structure: 'files' array must be empty when present.",
+    );
+  }
+
+  if (!isPlainRecord(parsed.files)) {
     throw new Error("Invalid phpcs JSON report structure: expected an object with a 'files' map.");
   }
 
@@ -268,34 +299,72 @@ export function parsePhpcsJson(rawJson: string): PhpcsReport {
   return parsed as unknown as PhpcsReport;
 }
 
+interface GroupedFindingBuilder {
+  ruleSet: Set<string>;
+  file: string;
+  line: number;
+  severity: Severity;
+  confidence: Confidence;
+  messages: string[];
+  snippet: string;
+}
+
 /**
- * Normalizes a `phpcs --report=json` string or parsed report into WP Audit findings.
+ * Normalizes a `phpcs --report=json` string or parsed report into WP Audit findings,
+ * grouped by `(file, line)` with sorted `ruleIds`.
  */
 export function normalizePhpcsReport(
   input: string | PhpcsReport,
   options: NormalizeOptions = {},
 ): NormalizedFinding[] {
   const report = typeof input === "string" ? parsePhpcsJson(input) : input;
-  const findings: NormalizedFinding[] = [];
+  const filesMap = Array.isArray(report.files) ? {} : report.files;
+  const grouped = new Map<string, GroupedFindingBuilder>();
 
-  for (const [rawFile, fileReport] of Object.entries(report.files)) {
+  for (const [rawFile, fileReport] of Object.entries(filesMap)) {
     const file = normalizeFilePath(rawFile);
     for (const msg of fileReport.messages) {
       if (!isAllowedSecurityRule(msg.source)) {
         continue;
       }
+
       const { severity, confidence } = classifyPhpcsSniff(msg.source);
-      findings.push({
-        ruleId: msg.source,
-        file,
-        line: msg.line,
-        severity,
-        confidence,
-        message: msg.message,
-        snippet: extractSnippet(rawFile, msg.line, options.fileSources),
-      });
+      const groupKey = `${file}\0${msg.line}`;
+      const existing = grouped.get(groupKey);
+
+      if (!existing) {
+        grouped.set(groupKey, {
+          ruleSet: new Set([msg.source]),
+          file,
+          line: msg.line,
+          severity,
+          confidence,
+          messages: [msg.message],
+          snippet: extractSnippet(rawFile, msg.line, options.fileSources),
+        });
+        continue;
+      }
+
+      existing.ruleSet.add(msg.source);
+      if (SEVERITY_RANK[severity] > SEVERITY_RANK[existing.severity]) {
+        existing.severity = severity;
+      }
+      if (CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
+        existing.confidence = confidence;
+      }
+      if (!existing.messages.includes(msg.message)) {
+        existing.messages.push(msg.message);
+      }
     }
   }
 
-  return findings;
+  return Array.from(grouped.values(), (entry) => ({
+    ruleIds: Array.from(entry.ruleSet).sort(),
+    file: entry.file,
+    line: entry.line,
+    severity: entry.severity,
+    confidence: entry.confidence,
+    message: entry.messages.join(" | "),
+    snippet: entry.snippet,
+  }));
 }
