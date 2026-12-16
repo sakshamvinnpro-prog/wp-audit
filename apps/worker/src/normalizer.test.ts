@@ -68,7 +68,7 @@ describe("normalizePhpcsReport", () => {
       snippet: "echo '<div class=\"notice\"><p>Saved: ' . $note . '</p></div>';",
     });
 
-    // Line 33: DirectQuery + NoCaching + NotPrepared -> critical/high with sorted ruleIds.
+    // Line 33: DirectQuery + NoCaching + NotPrepared -> critical/medium with sorted ruleIds.
     const line33 = findings.find((f) => f.line === 33);
     expect(line33).toEqual({
       ruleIds: [
@@ -79,7 +79,7 @@ describe("normalizePhpcsReport", () => {
       file: "vulnerable-plugin.php",
       line: 33,
       severity: "critical",
-      confidence: "high",
+      confidence: "medium",
       message:
         "Use of a direct database call is discouraged. | Direct database call without caching detected. Consider using wp_cache_get() / wp_cache_set() or wp_cache_delete(). | Use placeholders and $wpdb->prepare(); found $note_id",
       snippet:
@@ -104,22 +104,57 @@ describe("normalizePhpcsReport", () => {
     });
   });
 
-  it("ignores phpcs numeric severity and defaults unknown rules to info", () => {
+  it("maps NotPrepared to critical/medium, keeps unclassified security rules visible, and drops non-allowlisted rules", () => {
+    // Unmatched rule defaults to info / low when classifier is called directly.
     expect(classifyPhpcsSniff("Custom.Unknown.Rule")).toEqual({
       severity: "info",
       confidence: "low",
     });
 
+    // NotPrepared lowers confidence to medium while staying critical.
+    expect(classifyPhpcsSniff("WordPress.DB.PreparedSQL.NotPrepared")).toEqual({
+      severity: "critical",
+      confidence: "medium",
+    });
+
+    // Unclassified WordPress.Security.* sniffs stay visible at medium / low.
+    expect(classifyPhpcsSniff("WordPress.Security.SafeRedirect.Example")).toEqual({
+      severity: "medium",
+      confidence: "low",
+    });
+
+    // Longest matching prefix wins over the broader WordPress.Security fallback.
+    expect(classifyPhpcsSniff("WordPress.Security.NonceVerification.SomethingNew")).toEqual({
+      severity: "high",
+      confidence: "medium",
+    });
+
+    // Existing specific rules are unaffected by the WordPress.Security prefix fallback.
+    expect(classifyPhpcsSniff("WordPress.Security.NonceVerification.Missing")).toEqual({
+      severity: "high",
+      confidence: "high",
+    });
+    expect(classifyPhpcsSniff("WordPress.Security.EscapeOutput.OutputNotEscaped")).toEqual({
+      severity: "high",
+      confidence: "high",
+    });
+    expect(classifyPhpcsSniff("WordPress.Security.ValidatedSanitizedInput.MissingUnslash")).toEqual(
+      {
+        severity: "low",
+        confidence: "high",
+      },
+    );
+
     const report = JSON.stringify({
-      totals: { errors: 2, warnings: 0, fixable: 0 },
+      totals: { errors: 3, warnings: 0, fixable: 0 },
       files: {
         "/scan/plugin.php": {
-          errors: 2,
+          errors: 3,
           warnings: 0,
           messages: [
             {
-              message: "Unknown security rule check",
-              source: "WordPress.Security.FutureRule.Check",
+              message: "Unclassified security rule check",
+              source: "WordPress.Security.SafeRedirect.Example",
               severity: 5,
               type: "ERROR",
               line: 10,
@@ -131,6 +166,13 @@ describe("normalizePhpcsReport", () => {
               type: "ERROR",
               line: 20,
             },
+            {
+              message: "Doc comment missing",
+              source: "Squiz.Commenting.FunctionComment.Missing",
+              severity: 5,
+              type: "ERROR",
+              line: 30,
+            },
           ],
         },
       },
@@ -139,12 +181,12 @@ describe("normalizePhpcsReport", () => {
     const findings = normalizePhpcsReport(report);
     expect(findings).toEqual([
       {
-        ruleIds: ["WordPress.Security.FutureRule.Check"],
+        ruleIds: ["WordPress.Security.SafeRedirect.Example"],
         file: "plugin.php",
         line: 10,
-        severity: "info",
+        severity: "medium",
         confidence: "low",
-        message: "Unknown security rule check",
+        message: "Unclassified security rule check",
         snippet: "",
       },
       {

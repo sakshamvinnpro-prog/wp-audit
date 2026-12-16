@@ -79,13 +79,13 @@ export const RULE_CLASSIFICATION_TABLE: ReadonlyArray<RuleClassificationEntry> =
     pattern: "WordPress.DB.PreparedSQL.NotPrepared",
     match: "exact",
     severity: "critical",
-    confidence: "high",
+    confidence: "medium",
   },
   {
     pattern: "WordPress.DB.PreparedSQL.InterpolatedNotPrepared",
     match: "exact",
     severity: "critical",
-    confidence: "high",
+    confidence: "medium",
   },
   {
     pattern: "WordPress.DB.PreparedSQL",
@@ -154,6 +154,12 @@ export const RULE_CLASSIFICATION_TABLE: ReadonlyArray<RuleClassificationEntry> =
     confidence: "medium",
   },
   {
+    pattern: "WordPress.Security",
+    match: "prefix",
+    severity: "medium",
+    confidence: "low",
+  },
+  {
     pattern: "WordPress.DB.DirectDatabaseQuery",
     match: "prefix",
     severity: "info",
@@ -201,9 +207,13 @@ export function isAllowedSecurityRule(ruleId: string): boolean {
 
 /**
  * Classifies a WordPress/PHPCS sniff rule ID (`source`) into a normalized severity
- * and confidence. PHPCS's own numeric `severity` field is intentionally ignored.
+ * and confidence. Exact matches take priority over prefixes; among matching prefixes,
+ * the longest pattern always wins regardless of table order.
+ * PHPCS's own numeric `severity` field is intentionally ignored.
  */
 export function classifyPhpcsSniff(ruleId: string): Classification {
+  let bestPrefixMatch: RuleClassificationEntry | null = null;
+
   for (const entry of RULE_CLASSIFICATION_TABLE) {
     if (entry.match === "exact" && ruleId === entry.pattern) {
       return { severity: entry.severity, confidence: entry.confidence };
@@ -212,8 +222,17 @@ export function classifyPhpcsSniff(ruleId: string): Classification {
       entry.match === "prefix" &&
       (ruleId === entry.pattern || ruleId.startsWith(`${entry.pattern}.`))
     ) {
-      return { severity: entry.severity, confidence: entry.confidence };
+      if (!bestPrefixMatch || entry.pattern.length > bestPrefixMatch.pattern.length) {
+        bestPrefixMatch = entry;
+      }
     }
+  }
+
+  if (bestPrefixMatch) {
+    return {
+      severity: bestPrefixMatch.severity,
+      confidence: bestPrefixMatch.confidence,
+    };
   }
 
   return DEFAULT_CLASSIFICATION;
