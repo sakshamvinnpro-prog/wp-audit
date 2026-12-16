@@ -2,6 +2,13 @@
 <ruleset name="WPAuditSecurity">
   <description>Security-focused WordPress Coding Standards subset for WP Audit.</description>
 
+  <!-- Only analyze PHP source files. -->
+  <arg name="extensions" value="php"/>
+
+  <!-- Skip bundled third-party code; findings there are not the author's own. -->
+  <exclude-pattern>*/vendor/*</exclude-pattern>
+  <exclude-pattern>*/node_modules/*</exclude-pattern>
+
   <rule ref="WordPress.Security"/>
   <rule ref="WordPress.DB.PreparedSQL"/>
   <rule ref="WordPress.DB.PreparedSQLPlaceholders"/>
