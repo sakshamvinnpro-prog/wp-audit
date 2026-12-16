@@ -18,7 +18,7 @@ This document records key architectural and tooling decisions for **WP Audit**.
 
 - **Status:** Accepted
 - **Context:** Users will upload third-party WordPress plugin ZIPs/files that may contain malicious or broken PHP code.
-- **Decision:** Never execute uploaded plugin code (no PHP runtime execution, no `eval`, no `include`). The worker only parses and analyzes source text statically.
+- **Decision:** PHP runs `phpcs` inside the worker container solely to tokenize and inspect the plugin's source files statically. Uploaded plugin code is never executed, `eval`'d, or `include`d.
 - **Consequences:**
   - Eliminates remote code execution (RCE) risk from uploaded plugins during scanning.
   - Findings are deterministic and fast to test against `fixtures/`.
@@ -31,7 +31,7 @@ This document records key architectural and tooling decisions for **WP Audit**.
   - **Language:** TypeScript everywhere (`apps/web`, `apps/worker`).
   - **Web:** Next.js (App Router) + Tailwind CSS.
   - **Database (upcoming):** PostgreSQL + Drizzle ORM.
-  - **Infra & CI (upcoming):** Docker Compose for local development and GitHub Actions for automated checks.
+  - **Infra & CI:** Docker is used in GitHub Actions CI (worker image builds, fixture scans, and GHCR publishing). Local development uses a local PostgreSQL installation rather than Docker Compose because Docker Desktop is not available on the development machine.
 
 ## ADR-004: Rule-ID-Based Severity and Confidence Classification
 
@@ -59,3 +59,12 @@ This document records key architectural and tooling decisions for **WP Audit**.
 - **Consequences:**
   - Findings are ranked by real security risk rather than PHPCS style defaults.
   - All severity/confidence tuning lives in one auditable table.
+
+## ADR-005: phpcs Scope
+
+- **Status:** Accepted
+- **Context:** Uploaded WordPress plugins often bundle third-party dependencies (`vendor/`, `node_modules/`) or non-PHP assets alongside first-party plugin PHP files. Scanning dependency trees produces noisy third-party findings and slows analysis.
+- **Decision:** Configure `phpcs` to scan `.php` files only (`--extensions=php`) and skip `vendor/` and `node_modules/`.
+- **Consequences:**
+  - Scans stay fast and focused on first-party plugin PHP code.
+  - Vulnerabilities inside bundled third-party libraries (e.g., outdated Composer packages under `vendor/` or JS packages under `node_modules/`) are **not** reported by `phpcs`. This limitation must be stated explicitly in the product's "What we don't cover" section later.
