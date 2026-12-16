@@ -2,7 +2,7 @@ export type Severity = "critical" | "high" | "medium" | "low" | "info";
 export type Confidence = "high" | "medium" | "low";
 
 export interface NormalizedFinding {
-  ruleId: string;
+  ruleIds: string[];
   file: string;
   line: number;
   severity: Severity;
@@ -33,7 +33,7 @@ export interface PhpcsReport {
     warnings: number;
     fixable?: number;
   };
-  files: Record<string, PhpcsFileReport>;
+  files: Record<string, PhpcsFileReport> | never[];
 }
 
 export interface NormalizeOptions {
@@ -46,46 +46,140 @@ interface Classification {
   confidence: Confidence;
 }
 
-const EXACT_SNIFF_CLASSIFICATIONS: Record<string, Classification> = {
-  "WordPress.DB.PreparedSQL.NotPrepared": { severity: "critical", confidence: "high" },
-  "WordPress.DB.PreparedSQL.InterpolatedNotPrepared": {
+interface RuleClassificationEntry {
+  pattern: string;
+  match: "exact" | "prefix";
+  severity: Severity;
+  confidence: Confidence;
+}
+
+const DEFAULT_CLASSIFICATION: Classification = {
+  severity: "info",
+  confidence: "low",
+};
+
+/**
+ * Only rules matching these WPCS prefixes are reported as security/audit findings.
+ * Non-security style sniffs (e.g. `Squiz.*`, `Generic.*`) are dropped.
+ */
+export const SECURITY_RULE_PREFIXES: ReadonlyArray<string> = [
+  "WordPress.Security.",
+  "WordPress.DB.PreparedSQL.",
+  "WordPress.DB.PreparedSQLPlaceholders.",
+  "WordPress.DB.DirectDatabaseQuery.",
+];
+
+/**
+ * Single explicit mapping from WPCS rule IDs (`source`) to WP Audit severity
+ * and confidence. Specific rules must precede broader prefixes.
+ * PHPCS's own `severity` field (always 5) and `type` are intentionally ignored.
+ */
+export const RULE_CLASSIFICATION_TABLE: ReadonlyArray<RuleClassificationEntry> = [
+  {
+    pattern: "WordPress.DB.PreparedSQL.NotPrepared",
+    match: "exact",
     severity: "critical",
-    confidence: "high",
+    confidence: "medium",
   },
-  "WordPress.Security.EscapeOutput.OutputNotEscaped": { severity: "high", confidence: "high" },
-  "WordPress.Security.EscapeOutput.UnsafePrintingFunction": {
+  {
+    pattern: "WordPress.DB.PreparedSQL.InterpolatedNotPrepared",
+    match: "exact",
+    severity: "critical",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.DB.PreparedSQL",
+    match: "prefix",
+    severity: "critical",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.DB.PreparedSQLPlaceholders",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.EscapeOutput.OutputNotEscaped",
+    match: "exact",
     severity: "high",
     confidence: "high",
   },
-  "WordPress.Security.NonceVerification.Missing": { severity: "high", confidence: "high" },
-  "WordPress.Security.NonceVerification.Recommended": { severity: "medium", confidence: "medium" },
-  "WordPress.Security.ValidatedSanitizedInput.InputNotSanitized": {
+  {
+    pattern: "WordPress.Security.EscapeOutput.UnsafePrintingFunction",
+    match: "exact",
+    severity: "high",
+    confidence: "high",
+  },
+  {
+    pattern: "WordPress.Security.EscapeOutput",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification.Missing",
+    match: "exact",
+    severity: "high",
+    confidence: "high",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification.Recommended",
+    match: "exact",
+    severity: "medium",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.NonceVerification",
+    match: "prefix",
+    severity: "high",
+    confidence: "medium",
+  },
+  {
+    pattern: "WordPress.Security.ValidatedSanitizedInput.InputNotSanitized",
+    match: "exact",
     severity: "medium",
     confidence: "high",
   },
-};
-
-const PREFIX_SNIFF_CLASSIFICATIONS: ReadonlyArray<{
-  prefix: string;
-  classification: Classification;
-}> = [
   {
-    prefix: "WordPress.DB.PreparedSQL",
-    classification: { severity: "critical", confidence: "medium" },
+    pattern: "WordPress.Security.ValidatedSanitizedInput.MissingUnslash",
+    match: "exact",
+    severity: "low",
+    confidence: "high",
   },
   {
-    prefix: "WordPress.Security.EscapeOutput",
-    classification: { severity: "high", confidence: "medium" },
+    pattern: "WordPress.Security.ValidatedSanitizedInput",
+    match: "prefix",
+    severity: "medium",
+    confidence: "medium",
   },
   {
-    prefix: "WordPress.Security.NonceVerification",
-    classification: { severity: "high", confidence: "medium" },
+    pattern: "WordPress.Security",
+    match: "prefix",
+    severity: "medium",
+    confidence: "low",
   },
   {
-    prefix: "WordPress.Security.ValidatedSanitizedInput",
-    classification: { severity: "medium", confidence: "medium" },
+    pattern: "WordPress.DB.DirectDatabaseQuery",
+    match: "prefix",
+    severity: "info",
+    confidence: "medium",
   },
 ];
+
+const SEVERITY_RANK: Record<Severity, number> = {
+  critical: 4,
+  high: 3,
+  medium: 2,
+  low: 1,
+  info: 0,
+};
+
+const CONFIDENCE_RANK: Record<Confidence, number> = {
+  high: 2,
+  medium: 1,
+  low: 0,
+};
 
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -105,23 +199,50 @@ function isValidPhpcsMessage(value: unknown): value is PhpcsMessage {
 }
 
 /**
- * Classifies a WordPress/PHPCS sniff rule ID into a normalized severity and confidence.
+ * Returns true when a phpcs rule ID matches the WP Audit security allowlist.
  */
-export function classifyPhpcsSniff(ruleId: string, messageType = "ERROR"): Classification {
-  const exact = EXACT_SNIFF_CLASSIFICATIONS[ruleId];
-  if (exact) {
-    return exact;
-  }
+export function isAllowedSecurityRule(ruleId: string): boolean {
+  return SECURITY_RULE_PREFIXES.some((prefix) => ruleId.startsWith(prefix));
+}
 
-  for (const entry of PREFIX_SNIFF_CLASSIFICATIONS) {
-    if (ruleId === entry.prefix || ruleId.startsWith(`${entry.prefix}.`)) {
-      return entry.classification;
+/**
+ * Classifies a WordPress/PHPCS sniff rule ID (`source`) into a normalized severity
+ * and confidence. Exact matches take priority over prefixes; among matching prefixes,
+ * the longest pattern always wins regardless of table order.
+ * PHPCS's own numeric `severity` field is intentionally ignored.
+ */
+export function classifyPhpcsSniff(ruleId: string): Classification {
+  let bestPrefixMatch: RuleClassificationEntry | null = null;
+
+  for (const entry of RULE_CLASSIFICATION_TABLE) {
+    if (entry.match === "exact" && ruleId === entry.pattern) {
+      return { severity: entry.severity, confidence: entry.confidence };
+    }
+    if (
+      entry.match === "prefix" &&
+      (ruleId === entry.pattern || ruleId.startsWith(`${entry.pattern}.`))
+    ) {
+      if (!bestPrefixMatch || entry.pattern.length > bestPrefixMatch.pattern.length) {
+        bestPrefixMatch = entry;
+      }
     }
   }
 
-  return messageType.toUpperCase() === "ERROR"
-    ? { severity: "low", confidence: "low" }
-    : { severity: "info", confidence: "low" };
+  if (bestPrefixMatch) {
+    return {
+      severity: bestPrefixMatch.severity,
+      confidence: bestPrefixMatch.confidence,
+    };
+  }
+
+  return DEFAULT_CLASSIFICATION;
+}
+
+/**
+ * Strips the container mount prefix (`/scan/`) from reported phpcs file paths.
+ */
+export function normalizeFilePath(filePath: string): string {
+  return filePath.replace(/^\/scan\//, "");
 }
 
 /**
@@ -132,7 +253,8 @@ export function extractSnippet(
   line: number,
   fileSources?: Record<string, string>,
 ): string {
-  const source = fileSources?.[file];
+  const normalizedFile = normalizeFilePath(file);
+  const source = fileSources?.[normalizedFile] ?? fileSources?.[file];
   if (!source || line < 1) {
     return "";
   }
@@ -156,7 +278,24 @@ export function parsePhpcsJson(rawJson: string): PhpcsReport {
     throw new Error(`Malformed phpcs JSON output: ${detail}`);
   }
 
-  if (!isPlainRecord(parsed) || !isPlainRecord(parsed.files)) {
+  if (!isPlainRecord(parsed)) {
+    throw new Error("Invalid phpcs JSON report structure: expected a top-level JSON object.");
+  }
+
+  // phpcs emits `"files": []` instead of `{}` when no files/issues were recorded.
+  if (Array.isArray(parsed.files)) {
+    if (parsed.files.length === 0) {
+      return {
+        ...(parsed as Omit<PhpcsReport, "files">),
+        files: {},
+      };
+    }
+    throw new Error(
+      "Invalid phpcs JSON report structure: 'files' array must be empty when present.",
+    );
+  }
+
+  if (!isPlainRecord(parsed.files)) {
     throw new Error("Invalid phpcs JSON report structure: expected an object with a 'files' map.");
   }
 
@@ -179,30 +318,72 @@ export function parsePhpcsJson(rawJson: string): PhpcsReport {
   return parsed as unknown as PhpcsReport;
 }
 
+interface GroupedFindingBuilder {
+  ruleSet: Set<string>;
+  file: string;
+  line: number;
+  severity: Severity;
+  confidence: Confidence;
+  messages: string[];
+  snippet: string;
+}
+
 /**
- * Normalizes a `phpcs --report=json` string or parsed report into WP Audit findings.
+ * Normalizes a `phpcs --report=json` string or parsed report into WP Audit findings,
+ * grouped by `(file, line)` with sorted `ruleIds`.
  */
 export function normalizePhpcsReport(
   input: string | PhpcsReport,
   options: NormalizeOptions = {},
 ): NormalizedFinding[] {
   const report = typeof input === "string" ? parsePhpcsJson(input) : input;
-  const findings: NormalizedFinding[] = [];
+  const filesMap = Array.isArray(report.files) ? {} : report.files;
+  const grouped = new Map<string, GroupedFindingBuilder>();
 
-  for (const [file, fileReport] of Object.entries(report.files)) {
+  for (const [rawFile, fileReport] of Object.entries(filesMap)) {
+    const file = normalizeFilePath(rawFile);
     for (const msg of fileReport.messages) {
-      const { severity, confidence } = classifyPhpcsSniff(msg.source, msg.type);
-      findings.push({
-        ruleId: msg.source,
-        file,
-        line: msg.line,
-        severity,
-        confidence,
-        message: msg.message,
-        snippet: extractSnippet(file, msg.line, options.fileSources),
-      });
+      if (!isAllowedSecurityRule(msg.source)) {
+        continue;
+      }
+
+      const { severity, confidence } = classifyPhpcsSniff(msg.source);
+      const groupKey = `${file}\0${msg.line}`;
+      const existing = grouped.get(groupKey);
+
+      if (!existing) {
+        grouped.set(groupKey, {
+          ruleSet: new Set([msg.source]),
+          file,
+          line: msg.line,
+          severity,
+          confidence,
+          messages: [msg.message],
+          snippet: extractSnippet(rawFile, msg.line, options.fileSources),
+        });
+        continue;
+      }
+
+      existing.ruleSet.add(msg.source);
+      if (SEVERITY_RANK[severity] > SEVERITY_RANK[existing.severity]) {
+        existing.severity = severity;
+      }
+      if (CONFIDENCE_RANK[confidence] > CONFIDENCE_RANK[existing.confidence]) {
+        existing.confidence = confidence;
+      }
+      if (!existing.messages.includes(msg.message)) {
+        existing.messages.push(msg.message);
+      }
     }
   }
 
-  return findings;
+  return Array.from(grouped.values(), (entry) => ({
+    ruleIds: Array.from(entry.ruleSet).sort(),
+    file: entry.file,
+    line: entry.line,
+    severity: entry.severity,
+    confidence: entry.confidence,
+    message: entry.messages.join(" | "),
+    snippet: entry.snippet,
+  }));
 }

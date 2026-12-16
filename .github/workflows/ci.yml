@@ -84,27 +84,52 @@ jobs:
             -v "${{ github.workspace }}/fixtures/clean-plugin:/scan:ro" \
             wp-audit-worker:ci /scan > artifacts/clean-plugin.json
 
-      # Verify vulnerable-plugin reports findings (> 0) and clean-plugin reports none (0).
+      # Verify vulnerable-plugin emits expected security rule IDs and clean-plugin emits 0 findings.
       - name: Assert fixture scan expectations
         run: |
           node -e '
             const fs = require("node:fs");
-            const readTotals = (path) => {
+            const readReport = (path) => {
               const report = JSON.parse(fs.readFileSync(path, "utf8"));
               if (!report.totals || typeof report.totals.errors !== "number" || typeof report.totals.warnings !== "number") {
                 throw new Error(`Invalid phpcs JSON totals in ${path}`);
               }
-              return report.totals.errors + report.totals.warnings;
+              return report;
             };
-            const vulnCount = readTotals("artifacts/vulnerable-plugin.json");
-            const cleanCount = readTotals("artifacts/clean-plugin.json");
-            console.log(`vulnerable-plugin findings: ${vulnCount}`);
-            console.log(`clean-plugin findings: ${cleanCount}`);
-            if (vulnCount <= 0) {
-              throw new Error("Expected vulnerable-plugin to produce at least 1 finding.");
+            const collectRuleIds = (report) => {
+              const rules = new Set();
+              if (report.files && !Array.isArray(report.files)) {
+                for (const fileReport of Object.values(report.files)) {
+                  for (const msg of fileReport.messages || []) {
+                    if (msg.source) rules.add(msg.source);
+                  }
+                }
+              }
+              return rules;
+            };
+
+            const vulnReport = readReport("artifacts/vulnerable-plugin.json");
+            const cleanReport = readReport("artifacts/clean-plugin.json");
+            const foundRules = collectRuleIds(vulnReport);
+            const requiredRules = [
+              "WordPress.Security.NonceVerification.Missing",
+              "WordPress.Security.EscapeOutput.OutputNotEscaped",
+              "WordPress.DB.PreparedSQL.NotPrepared",
+            ];
+
+            console.log("Found rule IDs in vulnerable-plugin:", Array.from(foundRules).sort().join(", "));
+            const missingRules = requiredRules.filter((ruleId) => !foundRules.has(ruleId));
+            if (missingRules.length > 0) {
+              console.error(`Missing expected rule ID(s) in vulnerable-plugin.json: ${missingRules.join(", ")}`);
+              process.exit(1);
             }
-            if (cleanCount !== 0) {
-              throw new Error(`Expected clean-plugin to produce 0 findings, got ${cleanCount}.`);
+
+            const cleanCount = cleanReport.totals.errors + cleanReport.totals.warnings;
+            const cleanMessageCount = collectRuleIds(cleanReport).size;
+            console.log(`clean-plugin totals: ${cleanCount}, unique rules: ${cleanMessageCount}`);
+            if (cleanCount !== 0 || cleanMessageCount !== 0) {
+              console.error(`Expected clean-plugin to produce 0 findings, got totals=${cleanCount}.`);
+              process.exit(1);
             }
           '
 
