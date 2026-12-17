@@ -8,3 +8,4 @@ package-lock.json
 next-env.d.ts
 PROJECT_RULES.md
 fixtures/phpcs-output/*.json
+packages/db/drizzle/
