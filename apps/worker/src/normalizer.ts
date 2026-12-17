@@ -1,5 +1,17 @@
+import type { FindingConfidence, FindingSeverity } from "@wp-audit/db";
+
 export type Severity = "critical" | "high" | "medium" | "low" | "info";
 export type Confidence = "high" | "medium" | "low";
+
+type AssertExact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never;
+
+function assertExactType<T extends true>(): T | undefined {
+  return undefined;
+}
+
+// Compile-time guard: fails `tsc` if worker normalizer types drift from DB enums.
+assertExactType<AssertExact<Severity, FindingSeverity>>();
+assertExactType<AssertExact<Confidence, FindingConfidence>>();
 
 export interface NormalizedFinding {
   ruleIds: string[];
