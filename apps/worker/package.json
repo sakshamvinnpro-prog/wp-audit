@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run"
   },
+  "dependencies": {
+    "@wp-audit/db": "*"
+  },
   "devDependencies": {
     "@types/node": "^24.0.0",
     "tsx": "^4.19.0",
