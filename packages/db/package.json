@@ -8,7 +8,11 @@
     "./schema": "./src/schema.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit -p tsconfig.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "db:generate": "node --env-file-if-exists=../../.env ../../node_modules/drizzle-kit/bin.cjs generate",
+    "db:migrate": "node --env-file-if-exists=../../.env ../../node_modules/drizzle-kit/bin.cjs migrate",
+    "db:studio": "node --env-file-if-exists=../../.env ../../node_modules/drizzle-kit/bin.cjs studio",
+    "smoke": "node --env-file-if-exists=../../.env ../../node_modules/tsx/dist/cli.mjs src/smoke.ts"
   },
   "dependencies": {
     "drizzle-orm": "0.45.4",

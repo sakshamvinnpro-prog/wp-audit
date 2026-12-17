@@ -68,3 +68,14 @@ This document records key architectural and tooling decisions for **WP Audit**.
 - **Consequences:**
   - Scans stay fast and focused on first-party plugin PHP code.
   - Vulnerabilities inside bundled third-party libraries (e.g., outdated Composer packages under `vendor/` or JS packages under `node_modules/`) are **not** reported by `phpcs`. This limitation must be stated explicitly in the product's "What we don't cover" section later.
+
+## ADR-006: PostgreSQL as the Job Queue (`scans` Table)
+
+- **Status:** Accepted
+- **Context:** WP Audit needs an asynchronous queue so `apps/web` can enqueue uploaded plugin scan jobs and `apps/worker` can claim and process them without blocking HTTP requests. Introducing Redis/BullMQ would add an extra stateful service to operate in local development and production.
+- **Decision:** Use PostgreSQL as the job queue by storing queue metadata directly on the `scans` table (`status`, `attempts`, `run_after`, `locked_at`, `started_at`, `finished_at`) with a composite index on `(status, run_after)`. Workers claim jobs transactionally using `SELECT ... FOR UPDATE SKIP LOCKED`.
+- **Consequences:**
+  - Zero extra queue infrastructure or paid services—everything lives in one PostgreSQL database.
+  - Scan job state transitions and inserted `findings` share ACID transactional guarantees.
+  - High-throughput scaling is bounded by Postgres polling/row locking, which is well within WP Audit's expected workload (and easy to revisit if volume grows).
+  - **Data retention & deletion:** Because `findings.snippet` stores excerpts of uploaded customer code, a data retention and deletion policy (both automated expiry and user-triggered deletion) must be implemented before accepting third-party uploads in production.
